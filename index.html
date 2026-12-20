@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>C9 Fearless Pool Stress Lab</title>
+  <meta name="description" content="BO3/BO5 Fearless Draft comfort-pool attrition tracker, role chokepoint alerts, and series-aware target-ban advisor." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="C9 Fearless Pool Stress Lab" />
+  <meta property="og:description" content="Track BO3/BO5 Fearless Draft comfort-pool exhaustion across games and spot opponent role chokepoints before Game 4-5." />
+  <meta name="twitter:card" content="summary" />
+  <style>
+    :root {
+      --bg: #07111f;
+      --card: #0e1c30;
+      --line: #1e334f;
+      --c9: #00aeef;
+      --red: #ff4d6d;
+      --text: #eaf2fb;
+      --muted: #8ea6c2;
+      --high: #ff9f1c;
+      --mod: #ffd166;
+      --safe: #2ec4b6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #0d2542, var(--bg) 55%);
+      color: var(--text);
+      padding: 20px;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
+      border-bottom: 1px solid var(--line); padding-bottom: 12px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.2px; }
+    h1 span { color: var(--c9); }
+    .badge {
+      font-size: 0.78rem; padding: 5px 11px; border-radius: 999px;
+      background: #102a46; border: 1px solid var(--c9); color: var(--c9); font-weight: 600;
+    }
+    .note { color: var(--muted); font-size: 0.84rem; margin: 4px 0 0; }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px; margin-bottom: 14px;
+    }
+    .kpi, .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+      padding: 14px;
+    }
+    .kpi .label { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+    .kpi .val { font-size: 1.55rem; font-weight: 700; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .pill {
+      display: inline-block; padding: 2px 7px; border-radius: 6px;
+      font-size: 0.71rem; font-weight: 700; color: #05101c;
+    }
+    .CRITICAL { background: var(--red); }
+    .HIGH { background: var(--high); }
+    .MODERATE { background: var(--mod); }
+    .SAFE { background: var(--safe); }
+    .chips, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+    button {
+      background: #142a46; color: var(--text); border: 1px solid #2b4a70;
+      border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 0.82rem;
+    }
+    button:hover { border-color: var(--c9); }
+    button.primary { background: var(--c9); color: #04101c; border-color: var(--c9); font-weight: 700; }
+    button.chip.active { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+    input, textarea {
+      width: 100%; background: #081526; color: var(--text);
+      border: 1px solid #284466; border-radius: 7px; padding: 6px 8px; font-size: 0.82rem;
+    }
+    textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 110px; }
+    .bar { height: 7px; background: #162b47; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+    .bar > i { display: block; height: 100%; background: var(--c9); }
+    .bar.crit > i { background: var(--red); }
+    .form-grid { display: grid; grid-template-columns: 54px 1fr 1fr; gap: 6px; margin-top: 8px; align-items: center; }
+    .msg { font-size: 0.82rem; margin-top: 8px; min-height: 1.1em; }
+    .msg.err { color: var(--red); }
+    .msg.ok { color: var(--safe); }
+    svg text { fill: var(--muted); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1><span>C9</span> Fearless Pool Stress Lab</h1>
+        <p class="note">BO3/BO5 Fearless Draft attrition tracker, role chokepoint alerts &amp; target-ban advisor. Illustrative sample data only.</p>
+      </div>
+      <div class="actions" style="margin:0">
+        <span class="badge" id="gameBadge">Preparing Game 3 of 5</span>
+        <button id="undoBtn">Undo Game</button>
+        <button id="resetBtn">Reset Sample</button>
+        <button class="primary" id="briefBtn">Copy Coach Brief</button>
+      </div>
+    </header>
+
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+      <div class="card">
+        <strong>Series Stress Progression (Lower is Safer)</strong>
+        <div class="note">Blue = <span id="blueLabel">C9</span>, Red = <span id="redLabel">OPP</span> comfort pool exhausted %</div>
+        <div id="chart" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <strong>Simulate Next-Game Target Bans</strong>
+        <div class="note">Toggle up to 5 opponent remaining comfort picks to inspect pool stress:</div>
+        <div class="chips" id="banChips"></div>
+        <div class="msg ok" id="briefStatus"></div>
+      </div>
+    </section>
+
+    <section class="grid" id="teams"></section>
+
+    <section class="grid">
+      <div class="card">
+        <strong>Series-Aware Attrition Ban Recommendations</strong>
+        <table>
+          <thead><tr><th>#</th><th>Champion</th><th>Score</th><th>Reason</th></tr></thead>
+          <tbody id="recs"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <strong>Record Completed Game (Fearless Lockout Enforced)</strong>
+        <div class="note">Add picks to advance the series. Already-locked champions are blocked automatically.</div>
+        <div class="form-grid" id="gameForm"></div>
+        <div class="actions">
+          <button class="primary" id="addGameBtn">Add Game to Series</button>
+        </div>
+        <div class="msg" id="gameMsg"></div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:14px">
+      <strong>GRID-Shaped Series JSON (Import / Export)</strong>
+      <div class="note">Paste custom team comfort pools or completed games JSON and click Load Series JSON.</div>
+      <textarea id="jsonBox" spellcheck="false" style="margin-top:8px"></textarea>
+      <div class="actions">
+        <button id="loadJsonBtn">Load Series JSON</button>
+        <button id="refreshJsonBtn">Sync From Current State</button>
+      </div>
+      <div class="msg" id="jsonMsg"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import {
+      ROLES,
+      SAMPLE_SERIES,
+      cloneSeries,
+      validateSeries,
+      analyzeSeries,
+      addGame,
+      computeAttritionCurve,
+      buildCoachBriefMarkdown,
+    } from './src/engine.js';
+
+    let series = cloneSeries(SAMPLE_SERIES);
+    const selectedBans = new Set();
+
+    const el = (id) => document.getElementById(id);
+
+    function renderForm() {
+      const box = el('gameForm');
+      box.innerHTML = `<span class="note">Role</span><span class="note">Blue Pick</span><span class="note">Red Pick</span>`;
+      for (const role of ROLES) {
+        box.innerHTML += `<strong>${role}</strong>
+          <input id="b_${role}" placeholder="${role} blue" />
+          <input id="r_${role}" placeholder="${role} red" />`;
+      }
+    }
+
+    function renderChart() {
+      const pts = computeAttritionCurve(series);
+      const w = 520, h = 165, pad = 28;
+      const innerW = w - pad * 2, innerH = h - pad * 2;
+      const step = pts.length > 1 ? innerW / (pts.length - 1) : innerW;
+      const yOf = (pct) => pad + innerH - (pct / 100) * innerH;
+      const linePath = (key) => pts.map((p, i) => `${i ? 'L' : 'M'} ${pad + i * step} ${yOf(p[key])}`).join(' ');
+      const labels = pts.map((p, i) => `<text x="${pad + i * step}" y="${h - 6}" text-anchor="middle">${p.label}</text>`).join('');
+      const dots = (key, color) => pts.map((p, i) => `<circle cx="${pad + i * step}" cy="${yOf(p[key])}" r="4" fill="${color}" /><text x="${pad + i * step}" y="${yOf(p[key]) - 8}" text-anchor="middle">${p[key]}%</text>`).join('');
+      el('chart').innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+        <line x1="${pad}" y1="${yOf(0)}" x2="${w - pad}" y2="${yOf(0)}" stroke="#1e334f" />
+        <line x1="${pad}" y1="${yOf(50)}" x2="${w - pad}" y2="${yOf(50)}" stroke="#1e334f" stroke-dasharray="4 4" />
+        <line x1="${pad}" y1="${yOf(100)}" x2="${w - pad}" y2="${yOf(100)}" stroke="#1e334f" />
+        <path d="${linePath('blueStressPct')}" fill="none" stroke="#00aeef" stroke-width="2.5" />
+        <path d="${linePath('redStressPct')}" fill="none" stroke="#ff4d6d" stroke-width="2.5" />
+        ${dots('blueStressPct', '#00aeef')}
+        ${dots('redStressPct', '#ff4d6d')}
+        ${labels}
+      </svg>`;
+    }
+
+    function renderBanChips(baseRep) {
+      const chips = el('banChips');
+      chips.innerHTML = '';
+      const pool = new Set();
+      for (const role of ROLES) {
+        for (const c of baseRep.red.byRole[role].remaining) pool.add(c);
+      }
+      for (const champ of [...pool].sort()) {
+        const btn = document.createElement('button');
+        btn.className = 'chip' + (selectedBans.has(champ) ? ' active' : '');
+        btn.textContent = champ;
+        btn.onclick = () => {
+          if (selectedBans.has(champ)) selectedBans.delete(champ);
+          else if (selectedBans.size < 5) selectedBans.add(champ);
+          render();
+        };
+        chips.appendChild(btn);
+      }
+      if (pool.size === 0) chips.innerHTML = '<span class="note">No opponent comfort picks left.</span>';
+    }
+
+    function renderTeam(side) {
+      const rows = ROLES.map((role) => {
+        const d = side.byRole[role];
+        const barCls = d.risk === 'CRITICAL' ? 'bar crit' : 'bar';
+        return `<tr>
+          <td><strong>${role}</strong></td>
+          <td>${d.remainingCount}/${d.comfortCount} left<div class="${barCls}"><i style="width:${d.stressPct}%"></i></div></td>
+          <td><span class="pill ${d.risk}">${d.risk}</span></td>
+          <td style="color:var(--muted)">${d.remaining.join(', ') || 'None'}</td>
+        </tr>`;
+      }).join('');
+      return `<div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <strong>${side.name}</strong>
+          <span class="note">Stress: ${side.overallStressPct}%</span>
+        </div>
+        <table><thead><tr><th>Role</th><th>Pool</th><th>Risk</th><th>Remaining</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>`;
+    }
+
+    function render() {
+      const baseRep = analyzeSeries(series);
+      for (const b of [...selectedBans]) {
+        const stillValid = ROLES.some((r) => baseRep.red.byRole[r].remaining.includes(b));
+        if (!stillValid) selectedBans.delete(b);
+      }
+      const rep = analyzeSeries(series, [...selectedBans]);
+      el('blueLabel').textContent = rep.blue.code;
+      el('redLabel').textContent = rep.red.code;
+      el('gameBadge').textContent = rep.nextGame <= rep.maxGames
+        ? `Preparing Game ${rep.nextGame} of ${rep.maxGames}`
+        : `Series Complete (${rep.maxGames} Games)`;
+      el('kpis').innerHTML = `
+        <div class="kpi"><div class="label">Fearless Locked</div><div class="val">${rep.lockedCount}</div></div>
+        <div class="kpi"><div class="label">Simulated Bans</div><div class="val">${selectedBans.size}</div></div>
+        <div class="kpi"><div class="label">${rep.blue.code} Stress</div><div class="val">${rep.blue.overallStressPct}%</div></div>
+        <div class="kpi"><div class="label">${rep.red.code} Stress</div><div class="val" style="color:${rep.red.criticalRoles.length ? 'var(--red)' : 'var(--text)'}">${rep.red.overallStressPct}%</div></div>
+      `;
+      el('teams').innerHTML = renderTeam(rep.blue) + renderTeam(rep.red);
+      el('recs').innerHTML = rep.banRecommendations.length
+        ? rep.banRecommendations.map((r, i) => `<tr><td>${i + 1}</td><td><strong>${r.champion}</strong></td><td>${r.score}</td><td>${r.reason}</td></tr>`).join('')
+        : `<tr><td colspan="4" class="note">No opponent comfort picks left to target.</td></tr>`;
+      renderBanChips(baseRep);
+      renderChart();
+    }
+
+    el('addGameBtn').onclick = () => {
+      const msg = el('gameMsg');
+      try {
+        const bluePicks = {}, redPicks = {};
+        for (const r of ROLES) {
+          bluePicks[r] = el('b_' + r).value.trim();
+          redPicks[r] = el('r_' + r).value.trim();
+        }
+        series = addGame(series, bluePicks, redPicks);
+        selectedBans.clear();
+        for (const r of ROLES) { el('b_' + r).value = ''; el('r_' + r).value = ''; }
+        el('jsonBox').value = JSON.stringify(series, null, 2);
+        msg.className = 'msg ok';
+        msg.textContent = `Game ${series.games.length} recorded and Fearless-locked.`;
+        render();
+      } catch (err) {
+        msg.className = 'msg err';
+        msg.textContent = err.message;
+      }
+    };
+
+    el('undoBtn').onclick = () => {
+      if (series.games.length === 0) return;
+      series.games.pop();
+      el('jsonBox').value = JSON.stringify(series, null, 2);
+      render();
+    };
+
+    el('resetBtn').onclick = () => {
+      series = cloneSeries(SAMPLE_SERIES);
+      selectedBans.clear();
+      el('jsonBox').value = JSON.stringify(series, null, 2);
+      el('gameMsg').textContent = '';
+      render();
+    };
+
+    el('briefBtn').onclick = async () => {
+      const md = buildCoachBriefMarkdown(series, [...selectedBans]);
+      try {
+        await navigator.clipboard.writeText(md);
+        el('briefStatus').textContent = 'Coach brief copied as Markdown.';
+      } catch {
+        el('jsonBox').value = md;
+        el('briefStatus').textContent = 'Clipboard blocked; brief placed in JSON box below.';
+      }
+    };
+
+    el('refreshJsonBtn').onclick = () => {
+      el('jsonBox').value = JSON.stringify(series, null, 2);
+    };
+
+    el('loadJsonBtn').onclick = () => {
+      const msg = el('jsonMsg');
+      try {
+        const parsed = JSON.parse(el('jsonBox').value);
+        const check = validateSeries(parsed);
+        if (!check.ok) throw new Error(check.errors.join(' '));
+        series = parsed;
+        selectedBans.clear();
+        msg.className = 'msg ok';
+        msg.textContent = 'Custom series loaded.';
+        render();
+      } catch (err) {
+        msg.className = 'msg err';
+        msg.textContent = err.message;
+      }
+    };
+
+    renderForm();
+    el('jsonBox').value = JSON.stringify(series, null, 2);
+    render();
+  </script>
+</body>
+</html>
